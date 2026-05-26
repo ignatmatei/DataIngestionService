@@ -1,0 +1,29 @@
+# Logical separation for the project. Network policies further isolate
+# microservices on top of these namespaces.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mlchess
+  labels:
+    app.kubernetes.io/part-of: ml-chess
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mlchess-infra
+  labels:
+    app.kubernetes.io/part-of: ml-chess
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mlchess-monitoring
+  labels:
+    app.kubernetes.io/part-of: ml-chess
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mlchess-ingress
+  labels:
+    app.kubernetes.io/part-of: ml-chess

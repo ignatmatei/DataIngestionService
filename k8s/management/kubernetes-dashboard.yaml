@@ -1,0 +1,33 @@
+# Kubernetes Dashboard is the cluster-management UI used here as the
+# Portainer-equivalent required by the project spec.
+#
+# Apply the upstream release manifest separately:
+#   kubectl apply -f https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
+#
+# Then apply this file to create an admin ServiceAccount + ClusterRoleBinding
+# you can use to log in (token-based auth).
+#
+# To get the login token:
+#   kubectl -n kubernetes-dashboard create token mlchess-admin
+#
+# To reach the UI without TLS hassle:
+#   kubectl -n kubernetes-dashboard port-forward svc/kubernetes-dashboard 8443:443
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mlchess-admin
+  namespace: kubernetes-dashboard
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mlchess-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: mlchess-admin
+    namespace: kubernetes-dashboard

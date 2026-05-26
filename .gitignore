@@ -1,0 +1,35 @@
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+env/
+venv/
+
+# Local data
+data_ingestion/data/raw/
+data_ingestion/data/processed/
+data_ingestion/data/jobs/
+training_service/data/
+**/checkpoints/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# IDE
+.vscode/
+.idea/
+
+# Misc
+*.log
+.DS_Store
+
+# Spec PDFs and release artifacts (kept out of the repo, available locally)
+Document-1.pdf
+Regulament proiect.pdf
+ml-chess.zip

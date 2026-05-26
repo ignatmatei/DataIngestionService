@@ -1,0 +1,87 @@
+# Kong as API gateway / ingress for the cluster.
+# Prereq (run once): install the Kong ingress controller via Helm — the
+# old all-in-one YAML was deprecated upstream:
+#   helm repo add kong https://charts.konghq.com && helm repo update
+#   helm install kong kong/ingress --namespace kong --create-namespace
+# That installation creates IngressClass `kong`.
+# Set the namespace label on `kong` so NetworkPolicies that allow traffic
+# from "ingress" let it through:
+#   kubectl label namespace kong kubernetes.io/metadata.name=mlchess-ingress --overwrite
+#
+# This file wires the cluster routes:
+#   /        -> frontend
+#   /api/    -> api-gateway
+#   /ws/     -> api-gateway (websocket upgrade)
+#   /docs    -> api-gateway (FastAPI swagger)
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: cors
+  namespace: mlchess
+plugin: cors
+config:
+  origins: ["*"]
+  methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+  headers: ["Authorization", "Content-Type"]
+  credentials: true
+  max_age: 3600
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: rate-limit
+  namespace: mlchess
+plugin: rate-limiting
+config:
+  minute: 120
+  policy: local
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mlchess
+  namespace: mlchess
+  annotations:
+    konghq.com/plugins: cors,rate-limit
+    konghq.com/strip-path: "false"
+spec:
+  ingressClassName: kong
+  rules:
+    - http:
+        paths:
+          - path: /api/
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  number: 8000
+          - path: /ws/
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  number: 8000
+          - path: /docs
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  number: 8000
+          - path: /openapi.json
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  number: 8000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 80

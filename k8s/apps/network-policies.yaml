@@ -1,0 +1,200 @@
+# NetworkPolicies enforce logical separation between tiers — required by
+# the project spec ("microserviciile vor trebui separate logic prin
+# intermediul rețelelor"). Different tiers can only reach each other on
+# whitelisted ports.
+#
+# Tiers (defined by the `tier` pod label):
+#   edge      api-gateway, frontend       <- public-facing
+#   business  bot-engine, data-ingestion
+#   ml        training-service
+#   data      postgres (in mlchess-infra)
+#   cache     redis (in mlchess-infra)
+#   storage   minio, mlflow (in mlchess-infra)
+#
+# Default deny for all pods in mlchess + mlchess-infra. Specific allows below.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: mlchess
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    # Allow DNS resolution to kube-system CoreDNS.
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: mlchess-infra
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+# Frontend: ingress from the Kong gateway namespace only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-frontend
+  namespace: mlchess
+spec:
+  podSelector:
+    matchLabels: { app: frontend }
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mlchess-ingress
+      ports:
+        - port: 80
+---
+# API Gateway: ingress from Kong + frontend; egress to bot-engine, postgres, redis.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api-gateway
+  namespace: mlchess
+spec:
+  podSelector:
+    matchLabels: { app: api-gateway }
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mlchess-ingress
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mlchess-monitoring
+      ports: [{ port: 8000 }]
+  egress:
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - port: 53
+          protocol: UDP
+    - to:
+        - podSelector:
+            matchLabels: { app: bot-engine }
+      ports: [{ port: 8000 }]
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mlchess-infra
+          podSelector:
+            matchLabels: { app: postgres }
+      ports: [{ port: 5432 }]
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mlchess-infra
+          podSelector:
+            matchLabels: { app: redis }
+      ports: [{ port: 6379 }]
+---
+# Bot Engine: ingress from API Gateway + monitoring; egress to redis, minio.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-bot-engine
+  namespace: mlchess
+spec:
+  podSelector:
+    matchLabels: { app: bot-engine }
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: api-gateway }
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mlchess-monitoring
+      ports: [{ port: 8000 }]
+  egress:
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - port: 53
+          protocol: UDP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mlchess-infra
+      ports:
+        - port: 6379
+        - port: 9000
+---
+# Data Ingestion: needs egress to the public internet (Lichess) + monitoring scrape.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-data-ingestion
+  namespace: mlchess
+spec:
+  podSelector:
+    matchLabels: { app: data-ingestion }
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mlchess-monitoring
+        - podSelector:
+            matchLabels: { app: training-service }
+      ports: [{ port: 8000 }]
+  egress:
+    - {}  # external HTTPS to Lichess + DNS
+---
+# Training Service: pulls datasets from data-ingestion, pushes to MLflow/MinIO.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-training
+  namespace: mlchess
+spec:
+  podSelector:
+    matchLabels: { app: training-service }
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mlchess-monitoring
+      ports: [{ port: 8000 }]
+  egress:
+    - {}
+---
+# Postgres: only accessible from api-gateway, mlflow, adminer.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-postgres
+  namespace: mlchess-infra
+spec:
+  podSelector:
+    matchLabels: { app: postgres }
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mlchess
+          podSelector:
+            matchLabels: { app: api-gateway }
+        - podSelector:
+            matchLabels: { app: mlflow }
+        - podSelector:
+            matchLabels: { app: adminer }
+      ports: [{ port: 5432 }]

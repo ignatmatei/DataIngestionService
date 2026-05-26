@@ -1,0 +1,134 @@
+# GitHub Actions CI/CD pipeline for ML-chess.
+#
+# Stages (jobs):
+#   lint      ruff over all Python services
+#   test      pytest per service (matrix)
+#   build     docker buildx → push to GHCR for each service
+#   deploy    kubectl apply -k k8s/  (manual via workflow_dispatch, or on push to main)
+#
+# Required secrets (Settings → Secrets and variables → Actions):
+#   KUBE_CONFIG   base64-encoded kubeconfig for the target cluster
+#   (GITHUB_TOKEN is provided automatically and is used to push to GHCR)
+
+name: ci
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/ml-chess
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install ruff
+      - run: ruff check data_ingestion training_service bot_engine api_gateway
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - data_ingestion
+          - training_service
+          - bot_engine
+          - api_gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential libpq-dev
+      - name: Install dependencies
+        working-directory: ${{ matrix.service }}
+        run: |
+          pip install --upgrade pip
+          if [ "${{ matrix.service }}" = "training_service" ] || [ "${{ matrix.service }}" = "bot_engine" ]; then
+            pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+          else
+            pip install -r requirements.txt
+          fi
+          pip install pytest httpx
+      - name: Run pytest
+        working-directory: ${{ matrix.service }}
+        run: python -m pytest -q
+
+  build:
+    needs: [lint, test]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: data_ingestion
+            image: data-ingestion
+          - service: training_service
+            image: training-service
+          - service: bot_engine
+            image: bot-engine
+          - service: api_gateway
+            image: api-gateway
+          - service: frontend
+            image: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build & push image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}:${{ github.sha }}
+            ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}:latest
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  deploy:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: "v1.30.0"
+      - name: Load kubeconfig
+        run: |
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.KUBE_CONFIG }}" | base64 -d > $HOME/.kube/config
+          chmod 600 $HOME/.kube/config
+      - name: Apply manifests
+        run: kubectl apply -k k8s/
+      - name: Roll out new images
+        run: |
+          for svc in data-ingestion training-service bot-engine api-gateway frontend; do
+            kubectl -n mlchess set image deployment/$svc \
+              $svc=${{ env.IMAGE_PREFIX }}/$svc:${{ github.sha }}
+          done
+      - name: Wait for rollouts
+        run: |
+          for svc in api-gateway bot-engine frontend; do
+            kubectl -n mlchess rollout status deployment/$svc --timeout=5m
+          done

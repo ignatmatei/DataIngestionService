@@ -1,0 +1,25 @@
+# kind cluster matching the project spec: 1 manager + 2 workers.
+# Create with:
+#   kind create cluster --name mlchess --config k8s/kind-cluster.yaml
+#
+# Then label the nodes so the `node-role` / affinity hints in the
+# deployment manifests behave like Swarm deployment tags:
+#   kubectl label node mlchess-control-plane node-role=manager --overwrite
+#   kubectl label node mlchess-worker         node-role=worker  --overwrite
+#   kubectl label node mlchess-worker2        node-role=worker  --overwrite
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: mlchess
+networking:
+  # Required for cilium/calico NetworkPolicy; the default kindnet supports
+  # NetworkPolicy already since kind v0.20.
+  disableDefaultCNI: false
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # Kong proxy ingress at host port 8080
+      - containerPort: 30080
+        hostPort: 8080
+        protocol: TCP
+  - role: worker
+  - role: worker

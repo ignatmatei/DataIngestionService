@@ -16,6 +16,49 @@ Services covered in this changelog:
 
 ---
 
+## [1.1.0] - 2026-05-17
+
+### Infrastructure — Added
+- Full Kubernetes deployment (replaces the Docker Swarm target): manifests under `k8s/` for a 1-manager-+-2-workers cluster, with `kind` quick-start config
+- Kong ingress controller as the public API gateway (`k8s/ingress/kong.yaml`)
+- Adminer deployment as the DB management UI
+- Kubernetes Dashboard deployment with cluster-admin `ServiceAccount` for cluster management (Portainer-equivalent)
+- Prometheus + Grafana namespace with auto-discovery scrape config and a pre-provisioned ML-chess overview dashboard
+- MLflow server backed by Postgres + MinIO for experiment tracking and model artifacts
+- MinIO object store with one-shot bootstrap Job that creates `models` and `mlflow` buckets
+- NetworkPolicies enforcing tier isolation (`edge`, `business`, `ml`, `data`, `cache`, `storage`): default-deny per namespace, whitelist by pod selector
+- Deployment tags via `node-role` labels and pod affinity/anti-affinity hints in every Deployment
+- `.github/workflows/ci.yml`: lint (`ruff`) → pytest per service (matrix) → buildx & push to GHCR → `kubectl apply -k k8s/` deploy
+
+### Bot Engine — Added
+- PUCT-style MCTS implementation with policy-prior masking to legal moves and value backup with sign flipping
+- `/api/v1/move` synchronous endpoint and `/ws/game/{game_id}` streaming WebSocket
+- Hot-reload of model checkpoints from `/models/latest.pt` (polled every 5 minutes)
+- Redis-backed move cache keyed on `(simulations, fen)` with a 7-day TTL
+- Prometheus metrics: `bot_moves_total{source}`, `bot_move_latency_seconds`
+
+### Training Service — Added
+- Residual policy-value network (configurable depth/width), 14-plane board encoding, 20480-class flat move space
+- `/api/v1/train` job control plane (FastAPI + BackgroundTasks)
+- MLflow run logging with PyTorch checkpoint upload to MinIO
+- Prometheus metrics: `training_jobs_*`, `training_positions_total`, `training_last_policy_accuracy`
+
+### API Gateway — Added
+- JWT auth (`/auth/register`, `/auth/login`, `/auth/me`) with bcrypt password hashing
+- Game lifecycle endpoints: create, list, finish, request-move (proxied to Bot Engine)
+- Per-user stats endpoint backed by Postgres aggregation
+- `slowapi` rate-limiter
+- WebSocket proxy authenticated via `?token=<jwt>` that bridges to `bot-engine` upstream
+
+### Frontend — Added
+- Vite + React 18 SPA
+- `react-chessboard` board with drag-and-drop and `chess.js` move validation
+- Login/register flows with token persistence in `localStorage`
+- Game page with difficulty + colour selectors and post-move analysis panel
+- History page with stats summary and past-games table
+
+---
+
 ## [Unreleased]
 
 ### Data Ingestion Service

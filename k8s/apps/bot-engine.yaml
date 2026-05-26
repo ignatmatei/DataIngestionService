@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bot-engine-models
+  namespace: mlchess
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bot-engine
+  namespace: mlchess
+  labels:
+    app: bot-engine
+    tier: business
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels: { app: bot-engine }
+  template:
+    metadata:
+      labels:
+        app: bot-engine
+        tier: business
+        node-role: worker
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels: { app: bot-engine }
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: bot-engine
+          image: ghcr.io/ignatmatei/mlchess-bot-engine:latest
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 8000 }]
+          envFrom:
+            - configMapRef:
+                name: mlchess-config
+          env:
+            - name: MODEL_CHECKPOINT_PATH
+              value: "/models/latest.pt"
+          volumeMounts:
+            - name: models
+              mountPath: /models
+          readinessProbe:
+            httpGet: { path: /api/v1/health, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /api/v1/health, port: 8000 }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            requests: { cpu: "200m", memory: "512Mi" }
+            limits:   { cpu: "2",    memory: "2Gi" }
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: bot-engine-models
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bot-engine
+  namespace: mlchess
+spec:
+  selector: { app: bot-engine }
+  ports:
+    - port: 8000
+      targetPort: 8000

@@ -1,0 +1,72 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: training-data
+  namespace: mlchess
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: training-service
+  namespace: mlchess
+  labels:
+    app: training-service
+    tier: ml
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: training-service }
+  template:
+    metadata:
+      labels:
+        app: training-service
+        tier: ml
+        node-role: worker
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: training-service
+          image: ghcr.io/ignatmatei/mlchess-training-service:latest
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 8000 }]
+          envFrom:
+            - configMapRef:
+                name: mlchess-config
+          env:
+            - name: DEVICE
+              value: "cpu"
+            - name: DATA_DIR
+              value: "/data"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet: { path: /api/v1/health, port: 8000 }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests: { cpu: "200m", memory: "512Mi" }
+            limits:   { cpu: "2",    memory: "2Gi" }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: training-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: training-service
+  namespace: mlchess
+spec:
+  selector: { app: training-service }
+  ports:
+    - port: 8000
+      targetPort: 8000
